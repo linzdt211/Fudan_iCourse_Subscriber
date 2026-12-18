@@ -20,7 +20,10 @@ USER_AGENT = (
     "Chrome/120.0.0.0 Safari/537.36"
 )
 
-# 程序从上到下尝试供应商，每家按 models 的顺序逐个尝试，成功即停止。
+# CFFF 仅使用已登录的 WebVPN 会话，单独处理，避免将校内密钥发给外部供应商。
+CFFF_API_KEY = os.environ.get("CFFF_API_KEY", "").strip()
+
+# 未配置 CFFF 或请求失败时，从上到下尝试供应商，每家按 models 的顺序逐个尝试，成功即停止。
 # 移动整个 {...} 配置块即可调整优先级。例如把 custom_2 移到最前面就会优先使用它。
 #
 # 除内置供应商外，最多可接入两个兼容 OpenAI Chat Completions 的端点，无需修改工作流。

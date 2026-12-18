@@ -380,7 +380,7 @@ class LectureRunner:
                 f" — mode={mode}, prompt={len(prompt_text)} chars"
             )
             summary, model_used = self._summarizer.summarize(
-                course_title, prompt_text,
+                course_title, prompt_text, vpn=self._client.vpn,
             )
             self._reporter.info(
                 f"    [OK] Summary by {model_used}: {len(summary)} chars"

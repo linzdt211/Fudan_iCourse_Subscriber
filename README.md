@@ -37,6 +37,7 @@
 | `UISPSW` | ✅ | UIS 统一身份认证密码 | `your_password` |
 | `UIS_TOTP_SECRET` | ✅ | 二次验证要求的动态口令（OTP）（见下） | `XXW33***********` |
 | `COURSE_IDS` | ✅ | 要监控的课程 ID，多个用英文逗号分隔 | `35472,30251` |
+| `CFFF_API_KEY` | ⬜ | 复旦 CFFF 校内模型密钥，配置后优先使用 | 在 CFFF 控制台获取 |
 | `DASHSCOPE_API_KEY` | ⬜ | ModelScope 平台 API Key | `ms-xxxxxxxx` |
 | `DEEPSEEK_API_KEY` | ⬜ | DeepSeek API Key（推荐） | `sk-xxxxxxxx` |
 | `GEMINI_API_KEY` | ⬜ | Gemini API Key | `AIza...` |
@@ -44,7 +45,15 @@
 | `SMTP_PASSWORD` | ✅ | QQ 邮箱 SMTP **授权码**（不是登录密码） | `abcdefghijklmnop` |
 | `RECEIVER_EMAIL` | ✅ | 接收摘要邮件的邮箱 | `you@m.fudan.edu.com` |
 
-> 至少配置一个 LLM API Key（DASHSCOPE、DEEPSEEK 或 GEMINI）。程序按配置顺序自动回退尝试。如果需要选择其他的LLM供应商，可以在`src\runtime\config.py`路径下自定义供应商。
+> 生成摘要至少需要一个模型密钥。只使用复旦校内模型时，模型密钥只填 `CFFF_API_KEY` 即可。
+
+#### 使用复旦 CFFF
+
+在 [CFFF](https://cfff.fudan.edu.cn/) 的「统一控制台 → 模型服务 → 我的模型」获取密钥，单独保存为 `CFFF_API_KEY`。无需更改 `DEEPSEEK_BASE_URL`。定时订阅和 Single Run 都会通过当前 WebVPN 会话优先调用 `deepseek-v4-flash`。GitHub 到 WebVPN 使用 HTTPS，WebVPN 到校内模型服务使用 HTTP。
+
+- **检查连通性**　打开 Actions → Test CFFF via WebVPN → Run workflow，选择 main。此工作流只登录 WebVPN 并发送固定短提示，不处理课程、不发信、不修改数据库，也不调用备用模型。向 main 推送该测试工作流文件的变更时也会执行一次。
+- **查看实际用量**　摘要日志出现 `[OK] Summary by cfff/deepseek-v4-flash` 表示本节使用了校内模型。删除 `CFFF_API_KEY` 可恢复原来的供应商配置。
+- **回退与费用**　如果 CFFF 调用失败，程序会按 `src/runtime/config.py` 的顺序尝试已配置的外部供应商。保留 `DEEPSEEK_API_KEY` 等备用密钥时，课名、转录及 PPT 文字可能发送至外部服务并产生费用。没有备用密钥时，该课次留待后续重试。
 
 #### 配置动态口令二次验证（TOTP）
 
@@ -69,6 +78,7 @@
 
 | 服务商 | 获取方式 | 免费额度 |
 |---|---|---|
+| 复旦 CFFF（`CFFF_API_KEY`） | [统一控制台](https://cfff.fudan.edu.cn/) | 以校内平台为准 |
 | **ModelScope**（`DASHSCOPE_API_KEY`） | [API 密钥管理](https://modelscope.cn/my/myaccesstoken) | 每天 2000 次免费调用，推荐 |
 | **DeepSeek**（`DEEPSEEK_API_KEY`） | [DeepSeek Platform](https://platform.deepseek.com/) | 注册赠额度 |
 | **Gemini**（`GEMINI_API_KEY`） | [Google AI Studio](https://aistudio.google.com/) | flash模型每日免费额度 |

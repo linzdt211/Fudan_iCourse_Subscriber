@@ -1,9 +1,11 @@
-"""LLM-based course lecture summarization via ModelScope API."""
+"""Lecture summaries via CFFF on WebVPN and optional external providers."""
 
 import time
 
 from openai import OpenAI
 
+from src.ai import cfff
+from src.api.webvpn import WebVPNSession
 from src.runtime import config
 
 SYSTEM_PROMPT= r"""你是一个专业的课程助教。你的任务是根据用户提供的课程录音文本和ppt文字ocr部分，生成用于学生自学和期末复习的详细笔记。
@@ -67,21 +69,27 @@ SYSTEM_PROMPT= r"""你是一个专业的课程助教。你的任务是根据用�
    - 同时，需要注意的是，由于该平台以屏幕截图的方式记录ppt，因此，尽管我们提供的ocr版本已经尽最大努力进行了清洗，你收到的ppt仍然可能有无关网页、导航栏、桌面或系统页面等无关噪音。这些噪音不应被用于课程内容的总结。
    - 输出仍按之前的格式要求，不要保留时间戳标签，只把这些信息当作上下文辅助理解，不用说哪些来自转写哪些来自ppt，自然地合并录音转写和ppt中的知识，生成高质量笔记。"""
 
-class Summarizer:
-    """Course lecture summarizer with multi-provider fallback.
 
-    Iterates config.MODEL_PROVIDERS in declared order. Within each provider,
-    tries each model in declared order. Returns the first successful result.
-    Setting only DASHSCOPE_API_KEY still works because the default
-    MODEL_PROVIDERS list ships a modelscope entry that reads it.
-    """
+def _messages(title: str, content: str) -> list[dict]:
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "user",
+            # 这里的 1:7 与系统提示的 1:8 不一致是有意为之，鼓励生成稍长的笔记。
+            "content": f"以下是课程《{title}》的录音文本，根据长度，你应该输出的字符数大约为{len(content) // 7}字，请开始总结：\n\n{content}",
+        },
+    ]
+
+
+class Summarizer:
+    """Prefer CFFF, then try configured external providers in their original order."""
 
     def __init__(self):
         self.providers = config.resolve_model_providers()
-        if not self.providers:
+        if not self.providers and not config.CFFF_API_KEY:
             raise ValueError(
                 "No model provider available. "
-                "Set at least one provider's API key (e.g. DASHSCOPE_API_KEY)."
+                "Set CFFF_API_KEY or an external provider key."
             )
         self._clients = {
             p["name"]: OpenAI(api_key=p["api_key"], base_url=p["base_url"])
@@ -89,20 +97,11 @@ class Summarizer:
         }
 
     def _call_llm(self, client: OpenAI, model: str,
-                  title: str, content: str) -> str:
+                  messages: list[dict], input_chars: int) -> str:
         t0 = time.time()
         response = client.chat.completions.create(
             model=model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    # 注意：这里的 1:7 与 system prompt 中声称的 1:8 不一致是有意为之
-                    # （给模型一个略偏长的信号修正其实际输出偏短的倾向），勿"修复"。
-                    "content": f"以下是课程《{title}》的录音文本，根据长度，你应该输出的字符数大约为{len(content) // 7}字，请开始总结：\n\n{content}",
-                },
-            ],
-            # temperature=0.3,
+            messages=messages,
             timeout=180,
         )
         if not response.choices:
@@ -118,20 +117,21 @@ class Summarizer:
         if usage is not None:
             print(
                 f"[Summarizer] Done ({model}): "
-                f"{len(content)} chars input → {len(result)} chars output"
+                f"{input_chars} chars input → {len(result)} chars output"
                 f" in {elapsed:.0f}s "
                 f"(tokens: prompt={getattr(usage,'prompt_tokens','?')}, "
                 f"completion={getattr(usage,'completion_tokens','?')})"
             )
         else:
             print(
-                f"[Summarizer] Done ({model}): {len(content)} chars input"
+                f"[Summarizer] Done ({model}): {input_chars} chars input"
                 f" → {len(result)} chars output in {elapsed:.0f}s"
             )
         return result
 
-    def summarize(self, title: str, content: str) -> tuple[str, str]:
-        """Summarize lecture, trying providers in MODEL_PROVIDERS order.
+    def summarize(self, title: str, content: str, *,
+                  vpn: WebVPNSession | None = None) -> tuple[str, str]:
+        """Use the caller's current VPN session (it can change between lectures).
 
         Returns (summary, model_used) where model_used is "{provider}/{model}".
 
@@ -142,12 +142,24 @@ class Summarizer:
             return ("（内容为空）", "")
 
         errors = []
+        messages = _messages(title, content)
+        if config.CFFF_API_KEY:
+            model_id = f"cfff/{cfff.MODEL}"
+            try:
+                result = cfff.complete(vpn, messages)
+                return result, model_id
+            except cfff.CFFFError as exc:
+                errors.append(f"{model_id}: {exc}")
+                print(f"[Summarizer] {model_id} failed: {exc}")
+                if self.providers:
+                    print("[Summarizer] Falling back to configured external providers.")
+
         for provider in self.providers:
             client = self._clients[provider["name"]]
             for model in provider["models"]:
                 model_id = f"{provider['name']}/{model}"
                 try:
-                    result = self._call_llm(client, model, title, content)
+                    result = self._call_llm(client, model, messages, len(content))
                     return (result, model_id)
                 except Exception as e:
                     print(f"[Summarizer] {model_id} failed: "
